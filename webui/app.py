@@ -14,7 +14,7 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 from werkzeug.utils import secure_filename
 
-from .pipeline import PROJECT_ROOT, extract_template, prepare_court, run_analysis
+from .pipeline import PROJECT_ROOT, prepare_court, prepare_video_court, run_analysis
 
 
 DATA_ROOT = PROJECT_ROOT / "webui" / "data"
@@ -42,6 +42,7 @@ def _public_upload(record: dict) -> dict:
         "corners": record.get("corners"),
         "auto_detected": record.get("auto_detected", False),
         "calibration_confirmed": record.get("calibration_confirmed", False),
+        "court_vote": record.get("court_vote"),
     }
 
 
@@ -92,9 +93,9 @@ def _save_upload(file_storage, destination: Path, limit: int) -> Path:
     return destination
 
 
-def _register_upload(video_path: Path, template_path: Path) -> dict:
+def _register_upload(video_path: Path, template_path: Path, court: dict | None = None) -> dict:
     upload_id = uuid.uuid4().hex[:12]
-    court = prepare_court(template_path)
+    court = court or prepare_court(template_path)
     record = {
         "id": upload_id,
         "video_path": video_path.resolve(),
@@ -105,7 +106,13 @@ def _register_upload(video_path: Path, template_path: Path) -> dict:
         "height": court["height"],
         "corners": court["corners"],
         "auto_detected": court["auto_detected"],
-        "calibration_confirmed": False,
+        "calibration_confirmed": bool(court.get("calibration_confirmed", False)),
+        "court_vote": {
+            "samples": court.get("sample_count", 1),
+            "valid": court.get("valid_predictions", 1),
+            "votes": court.get("winning_votes", 1),
+            "clusters": court.get("cluster_count", 1),
+        },
         "created_at": time.time(),
     }
     with _state_lock:
@@ -257,10 +264,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.post("/api/demo")
     def demo():
         video_path = PROJECT_ROOT / "videos" / "demo.mp4"
-        template_path = PROJECT_ROOT / "templates" / "demo.png"
-        if not video_path.is_file() or not template_path.is_file():
+        if not video_path.is_file():
             return jsonify({"error": "演示素材不存在。"}), 404
-        return jsonify(_public_upload(_register_upload(video_path, template_path)))
+        demo_dir = UPLOAD_ROOT / uuid.uuid4().hex[:12]
+        template_path, court = prepare_video_court(
+            video_path,
+            demo_dir / "voted-template.png",
+        )
+        return jsonify(_public_upload(_register_upload(video_path, template_path, court)))
 
     @app.get("/api/demo/video")
     def demo_video():
@@ -294,12 +305,13 @@ def create_app(test_config: dict | None = None) -> Flask:
                     upload_dir / template_name,
                     MAX_IMAGE_BYTES,
                 )
+                court = prepare_court(template_path)
             else:
-                template_path = extract_template(
-                    video_path, upload_dir / "auto-template.png"
+                template_path, court = prepare_video_court(
+                    video_path, upload_dir / "voted-template.png"
                 )
 
-            record = _register_upload(video_path, template_path)
+            record = _register_upload(video_path, template_path, court)
             return jsonify(_public_upload(record)), 201
         except (ValueError, RuntimeError, FileNotFoundError) as exc:
             return jsonify({"error": str(exc)}), 400

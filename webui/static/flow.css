@@ -282,12 +282,15 @@ body.flow-page {
 .flow-canvas-wrap #courtCanvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
 .flow-canvas-wrap .canvas-empty { position: absolute; inset: 0; z-index: 1; display: grid; place-content: center; gap: 8px; text-align: center; background: #091612; }
 .flow-canvas-wrap .canvas-empty small { color: var(--muted); }
-.court-toolbar { min-height: 76px; display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 20px; }
+.court-toolbar { min-height: 76px; display: grid; grid-template-columns: minmax(260px, .7fr) minmax(420px, 1.3fr); align-items: center; gap: 20px; }
 .court-tools { display: flex; gap: 8px; }
 .court-tools button { min-height: 38px; padding: 0 13px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); background: transparent; cursor: pointer; font-size: 10px; }
 .flow-actions.inline { min-width: 0; margin: 0; }
 .flow-actions.inline > span { overflow: hidden; margin-left: auto; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .flow-actions.inline .flow-primary { min-width: 148px; min-height: 44px; }
+.vote-summary { min-width: 0; display: grid; gap: 7px; }
+.vote-summary span { color: var(--acid); font-size: 8px; letter-spacing: .16em; }
+.vote-summary strong { overflow: hidden; color: var(--muted); font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 
 .config-stage { max-width: 980px; }
 .flow-intro.compact { margin-bottom: clamp(18px, 3vh, 28px); }
@@ -349,8 +352,7 @@ body.flow-page {
   .config-field { padding: 10px 14px; }
   .overlay-options { grid-template-columns: repeat(2, 1fr); }
   .progress-stage { grid-template-columns: 180px 1fr; gap: 30px; }
-  .court-toolbar { grid-template-columns: 1fr auto; }
-  .court-toolbar .flow-actions { grid-column: 1 / -1; }
+  .court-toolbar { grid-template-columns: 1fr 1.4fr; }
   .flow-results-grid { grid-template-columns: minmax(0, 1fr) 270px; }
 }
 
@@ -378,6 +380,7 @@ body.flow-page {
   .progress-next { margin: 26px auto 0; }
   .corner-order { display: none; }
   .court-toolbar { grid-template-columns: 1fr; gap: 8px; }
+  .vote-summary { display: none; }
   .court-tools { justify-content: center; }
   .flow-results-grid { grid-template-columns: minmax(0, 1fr) 210px; }
   .flow-summary dl { grid-template-columns: 1fr; }

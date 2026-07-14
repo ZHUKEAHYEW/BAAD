@@ -51,7 +51,62 @@ def imread_safe(path: str | Path, flags: int = cv2.IMREAD_COLOR):
 
 
 def extract_template(video_path: str | Path, destination: str | Path) -> Path:
-    """Select the strongest court frame when no template image was uploaded."""
+    """Select the representative frame from the dominant court prediction."""
+    template_path, _court = prepare_video_court(video_path, destination)
+    return template_path
+
+
+def _court_prediction_distance(corners_a, corners_b, width: int, height: int) -> float:
+    """Mean normalized distance between corresponding court corners."""
+    a = np.asarray(corners_a, dtype=np.float32)
+    b = np.asarray(corners_b, dtype=np.float32)
+    scale = np.asarray([max(1, width), max(1, height)], dtype=np.float32)
+    return float(np.linalg.norm((a - b) / scale, axis=1).mean())
+
+
+def _cluster_court_predictions(predictions, width: int, height: int, eps: float = 0.022):
+    """DBSCAN-style clustering for a small set of four-corner predictions."""
+    count = len(predictions)
+    neighbors = []
+    for index in range(count):
+        group = [
+            other
+            for other in range(count)
+            if _court_prediction_distance(
+                predictions[index]["corners"],
+                predictions[other]["corners"],
+                width,
+                height,
+            )
+            <= eps
+        ]
+        neighbors.append(group)
+
+    visited = set()
+    clusters = []
+    for start in range(count):
+        if start in visited:
+            continue
+        queue = [start]
+        visited.add(start)
+        cluster = []
+        while queue:
+            current = queue.pop()
+            cluster.append(current)
+            for neighbor in neighbors[current]:
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append(neighbor)
+        clusters.append(cluster)
+    return clusters
+
+
+def prepare_video_court(
+    video_path: str | Path,
+    destination: str | Path,
+    sample_count: int = 32,
+) -> tuple[Path, dict]:
+    """Predict the court on many frames and fuse the dominant spatial cluster."""
     video_path = Path(video_path)
     destination = Path(destination)
     cap = cv2.VideoCapture(str(video_path))
@@ -59,9 +114,10 @@ def extract_template(video_path: str | Path, destination: str | Path) -> Path:
         raise RuntimeError("无法读取上传的视频。")
 
     total_frames = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
-    sample_ratios = (0.02, 0.08, 0.16, 0.28, 0.42, 0.58, 0.74, 0.88)
-    best_frame = None
-    best_score = float("-inf")
+    sample_ratios = np.linspace(0.03, 0.94, max(8, sample_count))
+    predictions = []
+    frame_width = 0
+    frame_height = 0
 
     for ratio in sample_ratios:
         target_frame = max(0, min(total_frames - 1, int(total_frames * ratio)))
@@ -69,25 +125,87 @@ def extract_template(video_path: str | Path, destination: str | Path) -> Path:
         ok, frame = cap.read()
         if not ok or frame is None:
             continue
-        _corners, debug = _detect_court_preserving_aspect(frame)
-        score = float(debug.get("score") or float("-inf"))
-        if score > best_score:
-            best_score = score
-            best_frame = frame.copy()
+        frame_height, frame_width = frame.shape[:2]
+        corners, debug = _detect_court_preserving_aspect(frame)
+        if not corners:
+            continue
+        try:
+            corners = _normalize_corners(corners, frame_width, frame_height)
+        except ValueError:
+            continue
+        predictions.append(
+            {
+                "frame_index": target_frame,
+                "corners": corners,
+                "score": float(debug.get("score") or 0.0),
+            }
+        )
 
-    if best_frame is None:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-        ok, best_frame = cap.read()
-    else:
-        ok = True
+    if not predictions:
+        cap.release()
+        raise RuntimeError("多帧球场模型没有得到有效结果，请更换固定机位视频。")
+
+    clusters = _cluster_court_predictions(predictions, frame_width, frame_height)
+    clusters.sort(
+        key=lambda cluster: (
+            len(cluster),
+            sum(predictions[index]["score"] for index in cluster) / len(cluster),
+        ),
+        reverse=True,
+    )
+    winner = clusters[0]
+    winning_corners = np.asarray(
+        [predictions[index]["corners"] for index in winner],
+        dtype=np.float32,
+    )
+    fused_corners = [
+        (int(round(point[0])), int(round(point[1])))
+        for point in np.median(winning_corners, axis=0)
+    ]
+    fused_corners = _normalize_corners(fused_corners, frame_width, frame_height)
+
+    representative = min(
+        winner,
+        key=lambda index: _court_prediction_distance(
+            predictions[index]["corners"],
+            fused_corners,
+            frame_width,
+            frame_height,
+        ),
+    )
+    cap.set(cv2.CAP_PROP_POS_FRAMES, predictions[representative]["frame_index"])
+    ok, best_frame = cap.read()
     cap.release()
     if not ok or best_frame is None:
-        raise RuntimeError("无法从视频提取球场模板帧。")
+        raise RuntimeError("无法读取投票结果对应的视频帧。")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(destination), best_frame):
         raise RuntimeError("球场模板帧保存失败。")
-    return destination
+
+    roi_corners = compute_expanded_roi(fused_corners, best_frame.shape)
+    mid_height = CourtMapper(fused_corners).mid_height
+    preview = render_auto_court_preview(
+        best_frame,
+        fused_corners,
+        roi_corners=roi_corners,
+        debug=None,
+    )
+    court = {
+        "corners": fused_corners,
+        "roi_corners": roi_corners,
+        "mid_height": mid_height,
+        "width": frame_width,
+        "height": frame_height,
+        "auto_detected": True,
+        "calibration_confirmed": True,
+        "sample_count": len(sample_ratios),
+        "valid_predictions": len(predictions),
+        "winning_votes": len(winner),
+        "cluster_count": len(clusters),
+        "preview": preview,
+    }
+    return destination, court
 
 
 def _detect_court_preserving_aspect(image, max_dimension: int = 960):

@@ -3,12 +3,11 @@
 {% block scripts %}<script src="{{ url_for('static', filename='step-court.js') }}" defer></script>{% endblock %}
 {% block content %}
 <section class="flow-stage court-stage" data-upload-id="{{ upload_id }}">
-  <div class="court-heading"><div><span class="flow-kicker">03 / COURT</span><h1>校准球场边界</h1></div><div class="corner-status" id="cornerStatus"><span></span><b>正在读取素材</b></div></div>
+  <div class="court-heading"><div><span class="flow-kicker">03 / COURT</span><h1>多帧球场预测</h1></div><div class="corner-status" id="cornerStatus"><span></span><b>正在运行投票模型</b></div></div>
   <div class="flow-canvas-wrap" id="canvasShell"><div class="canvas-empty" id="canvasEmpty"><strong>正在加载球场画面</strong><small>请稍候</small></div><canvas id="courtCanvas" aria-label="球场角点校准画布"></canvas><div class="canvas-badge" id="canvasBadge">AUTO DETECT</div></div>
   <div class="court-toolbar">
-    <div class="corner-order"><span><b>1</b>左上</span><span><b>2</b>右上</span><span><b>3</b>右下</span><span><b>4</b>左下</span></div>
-    <div class="court-tools"><button id="resetCorners" type="button" disabled>重新标注</button><button id="undoCorner" type="button" disabled>撤销</button><button id="confirmCorners" type="button" disabled>确认四角</button></div>
-    <div class="flow-actions inline"><a class="flow-back" href="{{ url_for('materials_page') }}">← 返回</a><span id="runHint">请确认球场四角</span><button class="flow-primary" id="courtNext" type="button" disabled><span>下一步</span><b>→</b></button></div>
+    <div class="vote-summary"><span>CLUSTER VOTING</span><strong id="voteSummary">正在汇总多帧识别结果…</strong></div>
+    <div class="flow-actions inline"><a class="flow-back" href="{{ url_for('materials_page') }}">← 返回</a><span id="runHint">预测完成后可继续</span><button class="flow-primary" id="courtNext" type="button" disabled><span>使用预测结果</span><b>→</b></button></div>
   </div>
 </section>
 {% endblock %}
