@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}准备素材{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='step-materials.js') }}" defer></script>{% endblock %}
+{% block content %}
+<section class="flow-stage material-stage">
+  <div class="flow-intro"><span class="flow-kicker">02 / INPUT</span><h1>准备比赛素材</h1><p>上传自己的固定机位视频，或者使用项目内置的演示比赛。</p></div>
+  <div class="material-card">
+    <div class="material-options">
+      <label class="flow-dropzone upload-option" id="videoDropzone"><input id="videoInput" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/webm,.mkv"><span class="flow-drop-icon">＋</span><span><strong>上传比赛视频</strong><small id="videoState">MP4、MOV、AVI、MKV 或 WebM · 最大 2 GB</small></span></label>
+      <article class="demo-option"><video src="{{ url_for('demo_video') }}" muted loop autoplay playsinline preload="metadata" aria-label="项目演示比赛视频"></video><div><span><strong>Demo 演示</strong><small>videos/demo.mp4</small></span><button id="demoButton" type="button">使用演示 <b>→</b></button></div></article>
+    </div>
+    <div class="flow-actions"><a class="flow-back" href="{{ url_for('index') }}">← 返回</a><button class="flow-primary" id="prepareButton" type="button"><span>上传并继续</span><b>→</b></button></div>
+  </div>
+</section>
+{% endblock %}

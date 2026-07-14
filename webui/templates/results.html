@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}分析结果{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='step-results.js') }}" defer></script>{% endblock %}
+{% block content %}
+<section class="flow-stage results-stage" data-job-id="{{ job_id }}" data-upload-id="{{ upload_id }}">
+  <div class="results-heading"><div><span class="flow-kicker">06 / RESULTS</span><h1>比赛分析结果</h1></div><a class="flow-primary small" href="{{ url_for('index') }}"><span>新建分析</span><b>＋</b></a></div>
+  <div class="flow-results-grid"><article class="flow-video-card"><div><span>ANNOTATED MATCH</span><strong id="resultVideoName">正在载入结果</strong></div><video id="resultVideo" controls playsinline></video></article><aside class="flow-summary"><span>MATCH SUMMARY</span><dl><div><dt>视频时长</dt><dd id="summaryDuration">—</dd></div><div><dt>画面尺寸</dt><dd id="summaryResolution">—</dd></div><div><dt>处理帧数</dt><dd id="summaryFrames">—</dd></div><div><dt>姿态模型</dt><dd id="summaryModel">—</dd></div></dl><div class="flow-downloads"><a id="metadataDownload" href="#" download>元数据 <b>JSON</b></a><a id="detectionsDownload" href="#" download>逐帧检测 <b>JSONL</b></a></div><div class="flow-mini-gallery" id="galleryBlock" hidden><div class="mini-gallery-title"><span>POSITION REPORT</span><small id="galleryCount">0 张</small></div><div id="resultGallery"></div></div></aside></div>
+</section>
+{% endblock %}

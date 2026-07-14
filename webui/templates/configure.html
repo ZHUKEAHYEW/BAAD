@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}分析配置{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='step-configure.js') }}" defer></script>{% endblock %}
+{% block content %}
+<section class="flow-stage config-stage" data-upload-id="{{ upload_id }}">
+  <div class="flow-intro compact"><span class="flow-kicker">04 / CONFIGURE</span><h1>选择分析方式</h1><p>确认模型、语言和需要生成的画面内容。</p></div>
+  <div class="config-grid">
+    <label class="config-field"><span>姿态模型</span><select id="poseFamily"><option value="yolo-pose">YOLO11 Pose · 推荐</option><option value="rtmpose">RTMPose · 平衡</option><option value="rtmo">RTMO · 轻量</option></select></label>
+    <label class="config-field"><span>模型档位</span><select id="poseMode"><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="performance">Performance</option></select></label>
+    <label class="config-field"><span>输出语言</span><select id="outputLanguage"><option value="zh">中文</option><option value="en">English</option></select></label>
+    <label class="config-field"><span>保留音频</span><select id="keepAudio"><option value="false">输出静音视频 · 推荐</option><option value="true">保留原始音轨</option></select></label>
+  </div>
+  <div class="overlay-card"><span class="overlay-title">画面叠加与报告</span><div class="overlay-options"><label><input id="showSkeletons" type="checkbox" checked><span>人体骨架</span></label><label><input id="showPlayerTrajectories" type="checkbox" checked><span>球员轨迹</span></label><label><input id="showCourtTrajectory" type="checkbox" checked><span>球场小地图</span></label><label><input id="showShuttleTrajectory" type="checkbox" checked><span>羽毛球轨迹</span></label><label><input id="showPlayerStats" type="checkbox" checked><span>运动统计</span></label><label><input id="showPoseRoi" type="checkbox"><span>姿态 ROI</span></label><label><input id="visualizePositions" type="checkbox" checked><span>位置图表</span></label></div></div>
+  <div class="flow-actions config-actions"><a id="courtBack" class="flow-back" href="#">← 返回校准</a><button class="flow-primary" id="startButton" type="button"><span>确认并开始分析</span><b>→</b></button></div>
+</section>
+{% endblock %}

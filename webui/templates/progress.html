@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}正在分析{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='step-progress.js') }}" defer></script>{% endblock %}
+{% block content %}
+<section class="flow-stage progress-stage" data-upload-id="{{ upload_id }}" data-job-id="{{ job_id }}">
+  <div class="progress-visual"><div class="progress-orbit"><span></span></div><strong id="progressPercent">0%</strong></div>
+  <div class="progress-copy"><span class="flow-kicker">05 / PROCESSING</span><h1 id="progressTitle">正在解析这场比赛</h1><p id="progressMessage">任务正在进入本机分析队列。</p><div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack"><span id="progressBar"></span></div><div class="progress-stages"><span class="active">读取视频</span><span>姿态识别</span><span>轨迹统计</span><span>生成结果</span></div><button class="flow-primary progress-next" id="resultsNext" type="button" disabled><span>查看分析结果</span><b>→</b></button></div>
+</section>
+{% endblock %}

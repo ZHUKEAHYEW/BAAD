@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#07110f">
+    <meta name="description" content="Goodminton 本地 AI 羽毛球比赛分析工作台">
+    <title>{% block title %}Goodminton{% endblock %} · AI 羽毛球分析</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='flow.css') }}">
+    <script src="{{ url_for('static', filename='wizard-common.js') }}" defer></script>
+    {% block scripts %}{% endblock %}
+  </head>
+  <body class="flow-page" data-step="{{ active_step }}">
+    <div class="noise" aria-hidden="true"></div>
+    <header class="flow-header">
+      <div class="brand" aria-label="Goodminton">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-copy"><strong>GOODMINTON</strong><small>VISION LAB</small></span>
+      </div>
+      <div class="flow-header-right">
+        <span class="flow-step">{{ step_label }}</span>
+        <div class="system-pill" id="systemPill"><span class="status-dot"></span><span id="systemLabel">检查模型</span><span class="system-meta" id="systemMeta"></span></div>
+      </div>
+    </header>
+    <main class="flow-main">{% block content %}{% endblock %}</main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
