@@ -3,6 +3,7 @@ from collections import deque
 import numpy as np
 
 from ..court.mapper import CourtMapper
+from .movement import StraightenedMovement
 
 
 class PlayerTracker:
@@ -46,12 +47,17 @@ class PlayerTracker:
         }
 
         self.court_mapper = CourtMapper(corners)
+        self.movement = {region: StraightenedMovement(fps, history_size=history_size) for region in self.players}
+        self.rally_distance_base = {region: 0. for region in self.players}
+        self.distance_history = {region: deque() for region in self.players}
+        self.frame_index = 0
 
     def _empty_player_record(self):
         return {
             "image": None,
             "court": None,
             "speed": None,
+            "pose_keypoints": None,
             "hands": {
                 "left": None,
                 "right": None,
@@ -93,7 +99,8 @@ class PlayerTracker:
         }
         self.detection_writer.write(record)
 
-    def update(self, frame_index, centroids, ball_image_position, left_hand_positions, right_hand_positions, detect_frame_count):
+    def update(self, frame_index, centroids, ball_image_position, left_hand_positions, right_hand_positions, detect_frame_count, pose_data=None):
+        self.frame_index = frame_index
         players_record = self._initialize_player_record()
 
         for region in ["upper", "lower"]:
@@ -126,8 +133,45 @@ class PlayerTracker:
                 import traceback
                 traceback.print_exc()
 
+        self._attach_pose_keypoints(players_record, pose_data)
+
         self.write_detection_record(frame_index, players_record, ball_image_position, detect_frame_count)
         return self.players
+
+    def _attach_pose_keypoints(self, players_record, pose_data):
+        """Associate full-image COCO keypoints with the tracked court player."""
+        if not pose_data:
+            return
+        keypoints = pose_data.get("keypoints")
+        if keypoints is None:
+            return
+        offset_x = float(pose_data.get("offset_x", 0))
+        offset_y = float(pose_data.get("offset_y", 0))
+        people = np.asarray(keypoints)
+        if people.ndim == 2:
+            people = people[None, ...]
+        for person in people:
+            if person.ndim != 2 or person.shape[0] < 17 or person.shape[1] < 2:
+                continue
+            full = person[:, :2].astype(float).copy()
+            valid = (full[:, 0] > 1) & (full[:, 1] > 1)
+            full[valid, 0] += offset_x
+            full[valid, 1] += offset_y
+            feet = full[[15, 16]]
+            feet = feet[(feet[:, 0] > 1) & (feet[:, 1] > 1)]
+            if not len(feet):
+                continue
+            foot = feet.mean(axis=0)
+            candidates = []
+            for region, player in players_record.items():
+                image = player.get("image")
+                if image is not None:
+                    candidates.append((float(np.linalg.norm(foot - np.asarray(image))), region))
+            if not candidates:
+                continue
+            distance, region = min(candidates)
+            if distance <= 120:
+                players_record[region]["pose_keypoints"] = full.tolist()
 
     def _update_player_position(self, region, centroid, left_hand_pos, right_hand_pos, players_record):
         self.players[region] = centroid
@@ -135,114 +179,62 @@ class PlayerTracker:
 
         court_position = self.court_mapper.image_to_court(centroid)
         self.court_history[region].append(court_position)
+        movement = self.movement[region]
+        movement.update(self.frame_index, court_position)
+        distance = movement.distance
+        history = self.distance_history[region]
+        history.append((self.frame_index, distance))
+        while len(history) > 1 and history[1][0] <= self.frame_index - self.fps / 2:
+            history.popleft()
+        elapsed = (self.frame_index - history[0][0]) / self.fps
+        speed = min(8., max(0., (distance - history[0][1]) / elapsed)) if elapsed > 0 else 0.
+        self.current_speed[region] = speed
+        self.match_stats[region]["total_distance"] = distance
+        self.rally_stats[region]["total_distance"] = max(0., distance - self.rally_distance_base[region])
+        for stats in (self.match_stats, self.rally_stats):
+            stats[region]["max_speed"] = max(stats[region]["max_speed"], speed)
 
         player_record = players_record[region]
         player_record["image"] = self._point_or_none(centroid)
         player_record["court"] = self._point_or_none(court_position)
         player_record["speed"] = float(self.current_speed[region])
+        player_record["court_straightened"] = self.movement[region].path()
+        player_record["movement_distance_m"] = self.movement[region].distance
         if left_hand_pos:
             player_record["hands"]["left"] = self._point_or_none(left_hand_pos)
         if right_hand_pos:
             player_record["hands"]["right"] = self._point_or_none(right_hand_pos)
 
-    def _update_rally_and_match_stats(self, region, distance, speed):
-        capped_speed = round(min(speed, 8.0), 2)
-
-        self.rally_stats[region]["total_distance"] += distance
-        self.rally_stats[region]["max_speed"] = max(self.rally_stats[region]["max_speed"], capped_speed)
-        self.current_speed[region] = capped_speed
-
-        self.match_stats[region]["total_distance"] += distance
-        self.match_stats[region]["max_speed"] = max(self.match_stats[region]["max_speed"], capped_speed)
-        self.current_speed[region] = capped_speed
-
     def start_new_rally(self):
         for region in ["upper", "lower"]:
+            self.movement[region].break_segment()
+            self.rally_distance_base[region] = self.movement[region].distance
+            self.distance_history[region].clear()
+            self.current_speed[region] = 0
             self.rally_stats[region]["total_distance"] = 0
             self.rally_stats[region]["max_speed"] = 0
             self.rally_stats[region]["total_frames"] = 0
 
+    @property
+    def straightened_court_history(self):
+        return {region: movement.path() for region, movement in self.movement.items()}
+
     def get_player_movement_stats(self):
+        """Read-only snapshot: no distance is accumulated by rendering statistics."""
         stats = {}
-        for region in ["upper", "lower"]:
-            history = [pos for pos in list(self.court_history[region]) if pos is not None]
-            region_stats = {
-                "current_speed": 0,
-                "rally_avg_speed": 0,
-                "rally_max_speed": 0,
-                "rally_distance": 0,
-                "match_avg_speed": 0,
-                "match_max_speed": 0,
-                "match_distance": 0,
-                "position_count": len(history),
+        for region in self.players:
+            rally = self.rally_stats[region]
+            match = self.match_stats[region]
+            stats[region] = {
+                "current_speed": round(self.current_speed[region], 2),
+                "rally_avg_speed": round(rally["total_distance"] * self.fps / rally["total_frames"], 2) if rally["total_frames"] else 0,
+                "rally_max_speed": round(rally["max_speed"], 2),
+                "rally_distance": round(rally["total_distance"], 2),
+                "match_avg_speed": round(match["total_distance"] * self.fps / match["total_frames"], 2) if match["total_frames"] else 0,
+                "match_max_speed": round(match["max_speed"], 2),
+                "match_distance": round(match["total_distance"], 2),
+                "position_count": len(self.court_history[region]),
             }
-
-            if len(history) < 2:
-                stats[region] = region_stats
-                continue
-
-            current_time = len(history) - 1
-            window_start = max(0, current_time - int(self.fps / 2))
-            half_second_total_distance = 0
-            valid_frames = 0
-            actual_time_span = 0
-            sample_interval = 5
-
-            if current_time - window_start < sample_interval:
-                sample_points = [window_start, current_time]
-            else:
-                sample_points = list(range(window_start, current_time + 1, sample_interval))
-                if current_time not in sample_points:
-                    sample_points.append(current_time)
-
-            for i in range(len(sample_points) - 1):
-                idx1 = sample_points[i]
-                idx2 = sample_points[i + 1]
-                p1 = np.array(history[idx1])
-                p2 = np.array(history[idx2])
-                distance = np.linalg.norm(p2 - p1)
-                time_span = (idx2 - idx1) / self.fps
-                max_possible_distance = self.max_frame_distance * (idx2 - idx1)
-
-                if distance > 0.05 and distance < max_possible_distance:
-                    half_second_total_distance += distance
-                    valid_frames += 1
-                    actual_time_span += time_span
-
-            current_speed = 0
-            if valid_frames > 0 and actual_time_span > 0:
-                current_speed = half_second_total_distance / actual_time_span
-                self._update_rally_and_match_stats(region, half_second_total_distance, current_speed)
-
-            current_speed = min(current_speed, 8.0)
-
-            rally_distance = self.rally_stats[region]["total_distance"]
-            rally_max_speed = self.rally_stats[region]["max_speed"]
-            rally_frames = self.rally_stats[region]["total_frames"]
-            if rally_frames > 1 and self.fps > 0:
-                rally_time = rally_frames / self.fps
-                rally_avg_speed = rally_distance / rally_time if rally_time > 0 else 0
-            else:
-                rally_avg_speed = 0
-
-            match_distance = self.match_stats[region]["total_distance"]
-            match_max_speed = self.match_stats[region]["max_speed"]
-            match_frames = self.match_stats[region]["total_frames"]
-            if match_frames > 1 and self.fps > 0:
-                match_time = match_frames / self.fps
-                match_avg_speed = match_distance / match_time if match_time > 0 else 0
-            else:
-                match_avg_speed = 0
-
-            region_stats["current_speed"] = round(current_speed, 2)
-            region_stats["rally_avg_speed"] = round(rally_avg_speed, 2)
-            region_stats["rally_max_speed"] = round(rally_max_speed, 2)
-            region_stats["rally_distance"] = round(rally_distance, 2)
-            region_stats["match_avg_speed"] = round(match_avg_speed, 2)
-            region_stats["match_max_speed"] = round(match_max_speed, 2)
-            region_stats["match_distance"] = round(match_distance, 2)
-            stats[region] = region_stats
-
         return stats
 
     def get_player_trajectories(self):

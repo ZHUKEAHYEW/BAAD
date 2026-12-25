@@ -17,6 +17,9 @@ outputs/
 webui/data/
 *.log
 
+# Literature reading bundles (third-party PDFs, too large for git)
+document/paper_reading_*/
+
 # Model weights are intentionally not published
 weights/*
 !weights/.gitkeep

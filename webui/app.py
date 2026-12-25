@@ -14,7 +14,7 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 from werkzeug.utils import secure_filename
 
-from .pipeline import PROJECT_ROOT, prepare_court, prepare_video_court, run_analysis
+from .pipeline import PROJECT_ROOT, normalize_court_method, prepare_court, prepare_video_court, run_analysis
 
 
 DATA_ROOT = PROJECT_ROOT / "webui" / "data"
@@ -25,10 +25,72 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 
+# The browser starts analysis directly after court confirmation.
+RECOMMENDED_ANALYSIS_OPTIONS = {
+    "hit_method": "gru",
+    "pose_family": "yolo-pose", "pose_mode": "balanced",
+    "yolo_pose_model": "weights/yolo11n-pose.pt",
+    "ball_model": "weights/yolo11s-ball.pt",
+    "language": "zh", "audio": False,
+    "show_skeletons": True, "show_player_trajectories": True,
+    "show_court_trajectory": True, "show_shuttlecock_trajectory": True,
+    "show_player_stats": True, "show_pose_roi": False,
+    "visualize_positions": True,
+}
+
 _uploads: dict[str, dict] = {}
 _jobs: dict[str, dict] = {}
 _state_lock = threading.RLock()
+_hit_switch_lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="goodminton")
+
+
+def _recover_completed_job(job_id: str) -> dict | None:
+    """Recover a completed result from disk after the local server restarts."""
+    if len(job_id) != 12 or any(char not in "0123456789abcdef" for char in job_id.lower()):
+        return None
+    output_dir = OUTPUT_ROOT / job_id
+    metadata_path = output_dir / "metadata.json"
+    detections_path = output_dir / "detections.jsonl"
+    if not metadata_path.is_file() or not detections_path.is_file():
+        return None
+    videos = sorted(output_dir.glob("web_*.mp4")) or sorted(output_dir.glob("detect_*.mp4"))
+    if not videos:
+        return None
+    try:
+        summary = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        summary = {}
+    rally_path = output_dir / "rallies.json"
+    visualization_dir = output_dir / "position_visualizations"
+    visualizations = sorted(
+        path for path in visualization_dir.rglob("*")
+        if path.suffix.lower() in {".png", ".jpg", ".jpeg"}
+    ) if visualization_dir.is_dir() else []
+    timestamp = metadata_path.stat().st_mtime
+    job = {
+        "id": job_id,
+        "status": "complete",
+        "progress": 1.0,
+        "message": "已从本地结果目录恢复分析报告。",
+        "created_at": timestamp,
+        "started_at": timestamp,
+        "finished_at": timestamp,
+        "upload_id": None,
+        "result": {
+            "video": videos[0],
+            "metadata": metadata_path,
+            "detections": detections_path,
+            "rallies": rally_path if rally_path.is_file() else None,
+            "rally_summary": summary.get("rally_analysis", {}),
+            "visualizations": visualizations,
+            "summary": summary,
+            "output_dir": output_dir,
+        },
+    }
+    with _state_lock:
+        _jobs[job_id] = job
+    return job
 
 
 def _public_upload(record: dict) -> dict:
@@ -42,7 +104,12 @@ def _public_upload(record: dict) -> dict:
         "corners": record.get("corners"),
         "auto_detected": record.get("auto_detected", False),
         "calibration_confirmed": record.get("calibration_confirmed", False),
-        "court_vote": record.get("court_vote"),
+        "court_method": record.get("court_method", "rules"),
+        "court_vote": record.get("court_vote") if record.get("court_method") != "courtkeynet" else None,
+        "prediction_frame": record.get("prediction_frame"),
+        "prediction_confidence": record.get("prediction_confidence"),
+        "court_candidates": record.get("court_candidates", []),
+        "selected_candidate": record.get("selected_candidate", 0),
     }
 
 
@@ -63,6 +130,11 @@ def _public_job(record: dict) -> dict:
             "video_url": f"/api/jobs/{record['id']}/artifacts/video",
             "metadata_url": f"/api/jobs/{record['id']}/artifacts/metadata?download=1",
             "detections_url": f"/api/jobs/{record['id']}/artifacts/detections?download=1",
+            "rallies_url": (
+                f"/api/jobs/{record['id']}/artifacts/rallies?download=1"
+                if result.get("rallies") else None
+            ),
+            "rally_summary": result.get("rally_summary", {}),
             "visualizations": [
                 {
                     "name": path.name,
@@ -93,6 +165,21 @@ def _save_upload(file_storage, destination: Path, limit: int) -> Path:
     return destination
 
 
+def _normalize_selected_candidate(corners, record: dict) -> list[tuple[int, int]]:
+    if not isinstance(corners, list) or len(corners) != 4:
+        raise ValueError("预测类别的球场角点无效。")
+    width, height = int(record["width"]), int(record["height"])
+    result = []
+    for point in corners:
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise ValueError("预测类别的球场角点无效。")
+        x, y = int(point[0]), int(point[1])
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError("预测类别的球场角点越界。")
+        result.append((x, y))
+    return result
+
+
 def _register_upload(video_path: Path, template_path: Path, court: dict | None = None) -> dict:
     upload_id = uuid.uuid4().hex[:12]
     court = court or prepare_court(template_path)
@@ -107,12 +194,17 @@ def _register_upload(video_path: Path, template_path: Path, court: dict | None =
         "corners": court["corners"],
         "auto_detected": court["auto_detected"],
         "calibration_confirmed": bool(court.get("calibration_confirmed", False)),
+        "court_method": court.get("court_method", "rules"),
         "court_vote": {
             "samples": court.get("sample_count", 1),
             "valid": court.get("valid_predictions", 1),
             "votes": court.get("winning_votes", 1),
             "clusters": court.get("cluster_count", 1),
         },
+        "prediction_frame": court.get("prediction_frame"),
+        "prediction_confidence": court.get("prediction_confidence"),
+        "court_candidates": court.get("candidates", []),
+        "selected_candidate": 0,
         "created_at": time.time(),
     }
     with _state_lock:
@@ -137,6 +229,7 @@ def _run_job(job_id: str, upload_record: dict, corners, options: dict) -> None:
             job["message"] = f"正在分析第 {frame_count:,} / {total_frames:,} 帧"
 
     try:
+        options = {**options, "court_method": upload_record.get("court_method", "rules")}
         result = run_analysis(
             video_path=upload_record["video_path"],
             template_path=upload_record["template_path"],
@@ -178,6 +271,17 @@ def create_app(test_config: dict | None = None) -> Flask:
     if test_config:
         app.config.update(test_config)
 
+    def asset_url(filename: str) -> str:
+        """Return a cache-busted URL for a local static asset."""
+        asset_path = Path(app.static_folder or "") / filename
+        try:
+            version = asset_path.stat().st_mtime_ns
+        except OSError:
+            version = 0
+        return url_for("static", filename=filename, v=version)
+
+    app.jinja_env.globals["asset_url"] = asset_url
+
     UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
@@ -203,7 +307,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         return render_template(
             "configure.html",
             active_step=4,
-            step_label="04 / CONFIGURE",
+            step_label="04 / STARTING",
             upload_id=request.args.get("upload_id", ""),
         )
 
@@ -266,12 +370,18 @@ def create_app(test_config: dict | None = None) -> Flask:
         video_path = PROJECT_ROOT / "videos" / "demo.mp4"
         if not video_path.is_file():
             return jsonify({"error": "演示素材不存在。"}), 404
-        demo_dir = UPLOAD_ROOT / uuid.uuid4().hex[:12]
-        template_path, court = prepare_video_court(
-            video_path,
-            demo_dir / "voted-template.png",
-        )
-        return jsonify(_public_upload(_register_upload(video_path, template_path, court)))
+        try:
+            payload = request.get_json(silent=True) or {}
+            court_method = normalize_court_method(payload.get("court_method", "rules"))
+            demo_dir = UPLOAD_ROOT / uuid.uuid4().hex[:12]
+            template_path, court = prepare_video_court(
+                video_path,
+                demo_dir / "voted-template.png",
+                court_method=court_method,
+            )
+            return jsonify(_public_upload(_register_upload(video_path, template_path, court)))
+        except (ValueError, RuntimeError, FileNotFoundError) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.get("/api/demo/video")
     def demo_video():
@@ -288,6 +398,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         video_file = request.files["video"]
         template_file = request.files.get("template")
         try:
+            court_method = normalize_court_method(request.form.get("court_method", "rules"))
             video_name = _validate_extension(
                 video_file.filename, VIDEO_EXTENSIONS, "视频"
             )
@@ -305,10 +416,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                     upload_dir / template_name,
                     MAX_IMAGE_BYTES,
                 )
-                court = prepare_court(template_path)
+                court = prepare_court(template_path, court_method=court_method)
             else:
                 template_path, court = prepare_video_court(
-                    video_path, upload_dir / "voted-template.png"
+                    video_path, upload_dir / "voted-template.png", court_method=court_method
                 )
 
             record = _register_upload(video_path, template_path, court)
@@ -332,6 +443,72 @@ def create_app(test_config: dict | None = None) -> Flask:
             return jsonify({"error": "上传记录不存在，请重新准备素材。"}), 404
         return jsonify(_public_upload(record))
 
+    @app.post("/api/uploads/<upload_id>/court/retry")
+    def retry_court(upload_id: str):
+        payload = request.get_json(silent=True) or {}
+        with _state_lock:
+            record = _uploads.get(upload_id)
+            retry_count = int(record.get("court_retry_count", 0)) + 1 if record else 0
+        if record is None:
+            return jsonify({"error": "上传记录不存在，请重新准备素材。"}), 404
+        try:
+            court_method = normalize_court_method(payload.get("court_method", record.get("court_method", "rules")))
+            changed_method = court_method != record.get("court_method", "rules")
+            # Keep the old representative image intact if a re-detection fails.
+            destination = record["template_path"].parent / f"court-{uuid.uuid4().hex[:12]}.png"
+            template_path, court = prepare_video_court(
+                record["video_path"],
+                destination,
+                sample_offset=0.0 if changed_method else 0.011 * ((retry_count - 1) % 5 + 1),
+                court_method=court_method,
+            )
+            with _state_lock:
+                record.update(
+                    template_path=template_path.resolve(),
+                    template_name=template_path.name,
+                    width=court["width"],
+                    height=court["height"],
+                    corners=court["corners"],
+                    auto_detected=True,
+                    calibration_confirmed=True,
+                    court_method=court_method,
+                    court_retry_count=retry_count,
+                    court_vote={
+                        "samples": court.get("sample_count", 1),
+                        "valid": court.get("valid_predictions", 1),
+                        "votes": court.get("winning_votes", 1),
+                        "clusters": court.get("cluster_count", 1),
+                    },
+                    prediction_frame=court.get("prediction_frame"),
+                    prediction_confidence=court.get("prediction_confidence"),
+                    court_candidates=court.get("candidates", []),
+                    selected_candidate=0,
+                )
+            return jsonify(_public_upload(record))
+        except (ValueError, RuntimeError, FileNotFoundError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.post("/api/uploads/<upload_id>/court/select")
+    def select_court_candidate(upload_id: str):
+        payload = request.get_json(silent=True) or {}
+        with _state_lock:
+            record = _uploads.get(upload_id)
+        if record is None:
+            return jsonify({"error": "上传记录不存在。"}), 404
+        try:
+            index = int(payload.get("index", 0))
+            candidates = record.get("court_candidates", [])
+            if not 0 <= index < len(candidates):
+                raise ValueError("预测类别不存在。")
+            corners = _normalize_selected_candidate(candidates[index]["corners"], record)
+            with _state_lock:
+                record["corners"] = corners
+                record["selected_candidate"] = index
+                record["calibration_confirmed"] = True
+            return jsonify(_public_upload(record))
+        except (TypeError, ValueError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
     @app.post("/api/uploads/<upload_id>/court")
     def update_court(upload_id: str):
         with _state_lock:
@@ -343,6 +520,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             court = prepare_court(
                 record["template_path"],
                 manual_corners=payload.get("corners"),
+                court_method=record.get("court_method", "rules"),
             )
             with _state_lock:
                 record["corners"] = court["corners"]
@@ -370,7 +548,12 @@ def create_app(test_config: dict | None = None) -> Flask:
         except (ValueError, FileNotFoundError) as exc:
             return jsonify({"error": str(exc)}), 400
 
-        options = payload.get("options") or {}
+        options = {**RECOMMENDED_ANALYSIS_OPTIONS, **(payload.get("options") or {})}
+        from badminton_analysis.analysis.hits import normalize_hit_method
+        try:
+            normalize_hit_method(options.get("hit_method"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
         job_id = uuid.uuid4().hex[:12]
         job = {
             "id": job_id,
@@ -396,20 +579,55 @@ def create_app(test_config: dict | None = None) -> Flask:
     def job_status(job_id: str):
         with _state_lock:
             job = _jobs.get(job_id)
+        if job is None:
+            job = _recover_completed_job(job_id)
+        with _state_lock:
             payload = _public_job(job) if job else None
         if payload is None:
             return jsonify({"error": "分析任务不存在。"}), 404
         return jsonify(payload)
 
+    @app.post("/api/jobs/<job_id>/hits")
+    def switch_hit_model(job_id: str):
+        from badminton_analysis.analysis.hits import normalize_hit_method, reanalyze_report
+        payload = request.get_json(silent=True) or {}
+        try:
+            method = normalize_hit_method(payload.get("hit_method"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        with _state_lock:
+            job = _jobs.get(job_id)
+        if job is None:
+            job = _recover_completed_job(job_id)
+        if job is None:
+            return jsonify({"error": "分析报告不存在。"}), 404
+        if job.get("status") != "complete":
+            return jsonify({"error": "请等待视频分析完成后切换击球模型。"}), 409
+        if not _hit_switch_lock.acquire(blocking=False):
+            return jsonify({"error": "正在切换击球模型，请稍候重试。"}), 409
+        try:
+            metadata, summary = reanalyze_report(job["result"]["output_dir"], method)
+            with _state_lock:
+                job["result"].update(summary=metadata, rally_summary=summary,
+                                       rallies=Path(job["result"]["output_dir"]) / "rallies.json")
+            return jsonify(_public_job(job))
+        except (OSError, ValueError, RuntimeError, ImportError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            _hit_switch_lock.release()
+
     @app.get("/api/jobs/<job_id>/artifacts/<artifact_key>")
     def artifact(job_id: str, artifact_key: str):
         with _state_lock:
             job = _jobs.get(job_id)
+        if job is None:
+            job = _recover_completed_job(job_id)
+        with _state_lock:
             result = job.get("result") if job else None
         if not result:
             return jsonify({"error": "结果尚未生成。"}), 404
 
-        if artifact_key in {"video", "metadata", "detections"}:
+        if artifact_key in {"video", "metadata", "detections", "rallies"}:
             path = result[artifact_key]
         elif artifact_key.startswith("visualization-"):
             try:

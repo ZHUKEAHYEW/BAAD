@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Goodminton Vision Lab{% endblock %}
+{% block title %}BAAD 羽毛球智能分析{% endblock %}
 {% block content %}
 <section class="welcome-screen">
   <div class="welcome-copy">
-    <div class="welcome-meta"><span>LOCAL AI · COMPUTER VISION</span><span>01 / MATERIALS</span></div>
-    <h1>从一场比赛，<br><em>读出每一步。</em></h1>
-    <p>先准备固定机位视频。素材上传成功后，浏览器会进入下一张网页完成球场校准。</p>
-    <a class="flow-primary welcome-action" href="{{ url_for('materials_page') }}"><span>开始分析</span><b>→</b></a>
+    <div class="welcome-meta"><span>DEEP LEARNING · COMPUTER VISION</span><span>SJTU · ZHUKEAHYEW</span></div>
+    <h1>「看见，<br><em>理解」</em></h1>
+    <p>BAAD — Badminton Analysis and Detection </p>
+    <p>深度学习驱动的羽毛球全自动化分析系统 </p>
+    <a class="flow-primary welcome-action" href="{{ url_for('materials_page') }}"><span>开始一次分析</span><b>→</b></a>
   </div>
 </section>
 {% endblock %}

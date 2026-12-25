@@ -36,21 +36,30 @@
     return minutes ? minutes + " 分 " + remainder + " 秒" : remainder + " 秒";
   }
 
-  async function health() {
-    try {
-      const data = await api("/api/health");
-      const pill = $("#systemPill");
-      const available = Object.values(data.weights).filter(Boolean).length;
-      pill.classList.add(data.status === "ready" ? "ready" : "error");
-      $("#systemLabel").textContent = data.status === "ready" ? "本机模型已就绪" : "部分模型缺失";
-      $("#systemMeta").textContent = data.platform + " · " + available + "/" + Object.keys(data.weights).length + " MODELS";
-    } catch (_error) {
-      $("#systemPill").classList.add("error");
-      $("#systemLabel").textContent = "后端未连接";
-      $("#systemMeta").textContent = "";
-    }
+  let navigating = false;
+  function navigate(url, options) {
+    if (navigating) return;
+    navigating = true;
+    document.body.classList.add("is-leaving");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.setTimeout(() => {
+      if (options && options.replace) window.location.replace(url);
+      else window.location.assign(url);
+    }, reducedMotion ? 0 : 180);
   }
 
-  window.Goodminton = { $, api, toast, busy, formatBytes, formatDuration };
-  health();
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const url = new URL(link.href, window.location.href);
+    if (url.origin !== window.location.origin || link.target || link.hasAttribute("download") || (url.pathname === window.location.pathname && url.search === window.location.search && url.hash)) return;
+    event.preventDefault();
+    navigate(url.href);
+  });
+  window.addEventListener("pageshow", () => {
+    navigating = false;
+    document.body.classList.remove("is-leaving");
+  });
+
+  window.Goodminton = { $, api, toast, busy, formatBytes, formatDuration, navigate };
 })();

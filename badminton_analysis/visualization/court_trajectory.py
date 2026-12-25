@@ -168,29 +168,22 @@ class CourtTrajectoryVisualizer:
             doubles_width = 6.10  # 双打场地宽度
             court_length = 13.40  # 场地长度
             
-            # 绘制球员轨迹（合并上下方球员的逻辑）
-            for position, color in [('upper', (0, 255, 255)), ('lower', (255, 0, 255))]:
-                if position in court_history:
-                    history = court_history[position]
-                    # 将deque转换为列表以便处理
-                    history_list = list(history)
-                    
-                    for i, pos in enumerate(history_list):
-                        if pos is not None and len(pos) >= 2:
-                            # 将球场坐标归一化，然后转换为小球场坐标
-                            x_norm = pos[0] / doubles_width
-                            y_norm = pos[1] / court_length
-                            
-                            x = int(x_norm * court_width + offset_x)
-                            y = int(y_norm * court_height + offset_y)
-                            
-                            if 0 <= x < width and 0 <= y < height:
-                                # 计算半径，越新的点半径越大，根据视频尺寸缩放
-                                radius_min = max(2, int(2 * scale_factor))
-                                radius_max = max(3, int(5 * scale_factor))
-                                radius = int(radius_min + (i / len(history_list)) * (radius_max - radius_min)) if len(history_list) > 1 else radius_min
-                                cv2.circle(overlay, (x, y), radius, color, -1)  # upper:黄青色, lower:品红色
-                
+            # Use the same metric-to-pixel mapping as the court lines.
+            scale = min((width - 20) / doubles_width, (height - 20) / court_length)
+            offset_x = int((width - doubles_width * scale) / 2)
+            offset_y = int((height - court_length * scale) / 2)
+            for region, color in [('upper', (0, 255, 255)), ('lower', (255, 0, 255))]:
+                previous = None
+                for point in court_history.get(region, []):
+                    if point is None:
+                        previous = None
+                        continue
+                    pixel = (int(point[0] * scale + offset_x), int(point[1] * scale + offset_y))
+                    if previous is not None:
+                        cv2.line(overlay, previous, pixel, color, max(1, int(2 * scale_factor)), cv2.LINE_AA)
+                    cv2.circle(overlay, pixel, max(2, int(3 * scale_factor)), color, -1)
+                    previous = pixel
+
             # 将球场叠加到视频帧的右上角
             h, w = overlay.shape[:2]
             # 计算放置位置，根据视频尺寸缩放边距

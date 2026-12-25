@@ -322,7 +322,8 @@ class BadmintonAnalysisSystem:
         
 
         players = self.player_tracker.update(frame_count, centroids, ball_position, 
-                                             point_left_hands, point_right_hands, detect_frame_count)
+                                             point_left_hands, point_right_hands, detect_frame_count,
+                                             pose_data=self.player_pose_visualizer.get_current_pose_data())
         
 
         if frame_count == 1 or not self.cached_movement_stats:
@@ -357,7 +358,7 @@ class BadmintonAnalysisSystem:
         court_draw_elapsed = 0.0
         if self.show_court_trajectory:
             t0 = time.time()
-            frame = self.court_trajectory_visualizer.draw_overlay(frame, self.player_tracker.court_history)
+            frame = self.court_trajectory_visualizer.draw_overlay(frame, self.player_tracker.straightened_court_history)
             t1 = time.time()
             court_draw_elapsed = t1 - t0
 

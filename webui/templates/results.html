@@ -1,9 +1,18 @@
 {% extends "base.html" %}
 {% block title %}分析结果{% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='step-results.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset_url('trail-2d.js') }}" defer></script><script src="{{ asset_url('step-results.js') }}" defer></script>{% endblock %}
+{% block header_actions %}<nav class="flow-header-right" aria-label="结果导航"><button class="hit-nav-launch" id="hitNavOpen" type="button" aria-controls="hitNavPanel" aria-expanded="false" hidden><span>击球导航</span><b id="hitNavCount">0</b></button></nav>{% endblock %}
 {% block content %}
 <section class="flow-stage results-stage" data-job-id="{{ job_id }}" data-upload-id="{{ upload_id }}">
-  <div class="results-heading"><div><span class="flow-kicker">06 / RESULTS</span><h1>比赛分析结果</h1></div><a class="flow-primary small" href="{{ url_for('index') }}"><span>新建分析</span><b>＋</b></a></div>
-  <div class="flow-results-grid"><article class="flow-video-card"><div><span>ANNOTATED MATCH</span><strong id="resultVideoName">正在载入结果</strong></div><video id="resultVideo" controls playsinline></video></article><aside class="flow-summary"><span>MATCH SUMMARY</span><dl><div><dt>视频时长</dt><dd id="summaryDuration">—</dd></div><div><dt>画面尺寸</dt><dd id="summaryResolution">—</dd></div><div><dt>处理帧数</dt><dd id="summaryFrames">—</dd></div><div><dt>姿态模型</dt><dd id="summaryModel">—</dd></div></dl><div class="flow-downloads"><a id="metadataDownload" href="#" download>元数据 <b>JSON</b></a><a id="detectionsDownload" href="#" download>逐帧检测 <b>JSONL</b></a></div><div class="flow-mini-gallery" id="galleryBlock" hidden><div class="mini-gallery-title"><span>POSITION REPORT</span><small id="galleryCount">0 张</small></div><div id="resultGallery"></div></div></aside></div>
+  <div class="results-heading"><div><span class="flow-kicker">05 / BAAD REPORT</span><h1>比赛检测与分析报告</h1></div><div class="results-heading-actions"><a class="flow-primary small" href="{{ url_for('index') }}"><span>分析新比赛</span><b>＋</b></a></div></div>
+  <div class="flow-results-grid"><article class="flow-video-card">
+    <div class="result-video-heading"><span>ANNOTATED MATCH</span><strong id="resultVideoName">正在载入结果</strong><label class="result-trail-toggle" title="从视频开始累计保留已经检测到的二维球轨迹"><input id="retain2dTrail" type="checkbox"><span>保留全部 2D 轨迹</span></label></div>
+    <div class="result-video-stage"><video id="resultVideo" controls playsinline></video><canvas id="resultTrailCanvas" aria-hidden="true" hidden></canvas></div>
+  </article><aside class="flow-summary"><span>MATCH SUMMARY</span><label class="hit-model-choice" for="hitMethod"><span>击球检测模型</span><select id="hitMethod" disabled><option value="gru">GRU · 姿态与球轨迹</option><option value="contact-cnn">Contact CNN · 球轨迹</option></select></label><small id="hitModelStatus" aria-live="polite"></small><div class="rally-metrics" id="rallyMetrics"><div><strong id="summaryRallies">—</strong><small>有效回合</small></div><div><strong id="summaryStrokes">—</strong><small id="summaryStrokeLabel">检测击球</small></div><div><strong id="summaryLongest">—</strong><small>最长回合</small></div></div><p class="rally-note" id="rallyNote">正在载入方向变化分析…</p></aside></div>
+</section>
+<section class="hit-nav-panel" id="hitNavPanel" role="region" aria-labelledby="hitNavTitle" hidden>
+    <header class="hit-nav-head"><div><span>HIT EVENTS</span><h2 id="hitNavTitle">击球导航</h2><p id="hitNavMethod">已确认击球与接近阈值的待选事件</p></div><button class="hit-nav-close" id="hitNavClose" type="button" aria-label="返回比赛概览">×</button></header>
+    <p class="hit-nav-summary" id="hitNavSummary">正在载入击球候选…</p>
+    <div class="hit-moments" id="hitMoments" aria-label="已确认与待选击球列表"></div>
 </section>
 {% endblock %}

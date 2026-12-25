@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -28,6 +29,19 @@ if _environment_bin not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = _environment_bin + os.pathsep + os.environ.get("PATH", "")
 _runtime_lock = threading.Lock()
 _runtime_loaded = False
+
+
+def normalize_court_method(method: str = "rules") -> str:
+    if not isinstance(method, str) or method not in {"rules", "courtkeynet"}:
+        raise ValueError("球场预测方式无效，请选择规则预测或模型预测。")
+    return method
+
+
+def _court_predictor(method: str):
+    if normalize_court_method(method) == "courtkeynet":
+        from badminton_analysis.court.model import get_model_detector
+        return get_model_detector()
+    return _detect_court_preserving_aspect
 
 
 def _ensure_runtime() -> None:
@@ -105,8 +119,11 @@ def prepare_video_court(
     video_path: str | Path,
     destination: str | Path,
     sample_count: int = 32,
+    sample_offset: float = 0.0,
+    court_method: str = "rules",
 ) -> tuple[Path, dict]:
-    """Predict the court on many frames and fuse the dominant spatial cluster."""
+    """Use a direct model prediction, or fuse rule predictions across frames."""
+    predictor = _court_predictor(court_method)
     video_path = Path(video_path)
     destination = Path(destination)
     cap = cv2.VideoCapture(str(video_path))
@@ -114,36 +131,74 @@ def prepare_video_court(
         raise RuntimeError("无法读取上传的视频。")
 
     total_frames = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
-    sample_ratios = np.linspace(0.03, 0.94, max(8, sample_count))
+    if court_method == "courtkeynet":
+        target_frame = min(total_frames - 1, int(total_frames * np.clip(0.03 + sample_offset, 0.01, 0.98)))
+        try:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                raise RuntimeError("无法读取模型预测所需的视频帧。")
+            height, width = frame.shape[:2]
+            corners, debug = predictor(frame)
+            if not corners:
+                raise RuntimeError("本帧没有得到有效球场，请重新检测或切换预测方式。")
+            corners = _normalize_corners(corners, width, height)
+        finally:
+            cap.release()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not cv2.imwrite(str(destination), frame):
+            raise RuntimeError("球场模板帧保存失败。")
+        roi = compute_expanded_roi(corners, frame.shape)
+        return destination, {
+            "court_method": court_method, "corners": corners,
+            "roi_corners": roi, "mid_height": CourtMapper(corners).mid_height,
+            "width": width, "height": height,
+            "auto_detected": True, "calibration_confirmed": True,
+            "prediction_frame": target_frame,
+            "prediction_confidence": float(debug.get("score") or 0.0),
+            "candidates": [],
+            "preview": render_auto_court_preview(frame, corners, roi_corners=roi, debug=None),
+        }
+
+    sample_ratios = np.clip(
+        np.linspace(0.03, 0.94, max(8, sample_count)) + sample_offset,
+        0.01,
+        0.98,
+    )
     predictions = []
     frame_width = 0
     frame_height = 0
 
-    for ratio in sample_ratios:
-        target_frame = max(0, min(total_frames - 1, int(total_frames * ratio)))
-        cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            continue
-        frame_height, frame_width = frame.shape[:2]
-        corners, debug = _detect_court_preserving_aspect(frame)
-        if not corners:
-            continue
-        try:
-            corners = _normalize_corners(corners, frame_width, frame_height)
-        except ValueError:
-            continue
-        predictions.append(
-            {
-                "frame_index": target_frame,
-                "corners": corners,
-                "score": float(debug.get("score") or 0.0),
-            }
-        )
+    try:
+        for ratio in sample_ratios:
+            target_frame = max(0, min(total_frames - 1, int(total_frames * ratio)))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            frame_height, frame_width = frame.shape[:2]
+            corners, debug = predictor(frame)
+            if not corners:
+                continue
+            try:
+                corners = _normalize_corners(corners, frame_width, frame_height)
+            except ValueError:
+                continue
+            predictions.append(
+                {
+                    "frame_index": target_frame,
+                    "corners": corners,
+                    "score": float(debug.get("score") or 0.0),
+                }
+            )
+    except Exception:
+        cap.release()
+        raise
 
     if not predictions:
         cap.release()
-        raise RuntimeError("多帧球场模型没有得到有效结果，请更换固定机位视频。")
+        label = "模型预测" if court_method == "courtkeynet" else "规则预测"
+        raise RuntimeError(f"{label}没有得到有效球场，请切换预测方式或更换视频。")
 
     clusters = _cluster_court_predictions(predictions, frame_width, frame_height)
     clusters.sort(
@@ -154,6 +209,25 @@ def prepare_video_court(
         reverse=True,
     )
     winner = clusters[0]
+    candidates = []
+    for rank, cluster in enumerate(clusters[:6]):
+        cluster_corners = np.asarray(
+            [predictions[index]["corners"] for index in cluster], dtype=np.float32
+        )
+        fused = [
+            (int(round(point[0])), int(round(point[1])))
+            for point in np.median(cluster_corners, axis=0)
+        ]
+        try:
+            fused = _normalize_corners(fused, frame_width, frame_height)
+        except ValueError:
+            continue
+        candidates.append({
+            "rank": rank + 1,
+            "corners": fused,
+            "votes": len(cluster),
+            "confidence": round(float(np.mean([predictions[index]["score"] for index in cluster])), 3),
+        })
     winning_corners = np.asarray(
         [predictions[index]["corners"] for index in winner],
         dtype=np.float32,
@@ -192,6 +266,7 @@ def prepare_video_court(
         debug=None,
     )
     court = {
+        "court_method": court_method,
         "corners": fused_corners,
         "roi_corners": roi_corners,
         "mid_height": mid_height,
@@ -203,6 +278,7 @@ def prepare_video_court(
         "valid_predictions": len(predictions),
         "winning_votes": len(winner),
         "cluster_count": len(clusters),
+        "candidates": candidates,
         "preview": preview,
     }
     return destination, court
@@ -258,9 +334,10 @@ def _normalize_corners(corners, width: int, height: int):
     return normalized
 
 
-def prepare_court(template_path: str | Path, manual_corners=None) -> dict:
+def prepare_court(template_path: str | Path, manual_corners=None, court_method: str = "rules") -> dict:
     """Detect or validate court corners in template-image coordinates."""
     template_path = Path(template_path)
+    normalize_court_method(court_method)
     image = imread_safe(template_path)
     if image is None:
         raise FileNotFoundError(f"无法读取模板图像：{template_path.name}")
@@ -268,10 +345,13 @@ def prepare_court(template_path: str | Path, manual_corners=None) -> dict:
     height, width = image.shape[:2]
     auto_detected = manual_corners is None
 
+    prediction_confidence = None
     if manual_corners is not None:
         corners = _normalize_corners(manual_corners, width, height)
     else:
-        detected, _debug = _detect_court_preserving_aspect(image)
+        detected, _debug = _court_predictor(court_method)(image)
+        if court_method == "courtkeynet":
+            prediction_confidence = float(_debug.get("score") or 0.0)
         if detected:
             corners = detected
             corners = _normalize_corners(corners, width, height)
@@ -291,6 +371,8 @@ def prepare_court(template_path: str | Path, manual_corners=None) -> dict:
         debug=None,
     )
     return {
+        "court_method": court_method,
+        "prediction_confidence": prediction_confidence,
         "corners": corners,
         "roi_corners": roi_corners,
         "mid_height": mid_height,
@@ -390,7 +472,6 @@ def run_analysis(
     template_path = Path(template_path)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
     template = imread_safe(template_path)
     if template is None:
         raise FileNotFoundError("球场模板图像不可读。")
@@ -441,6 +522,74 @@ def run_analysis(
     system.keep_audio = bool(options.get("audio", True))
     system.process_video(progress_callback=progress_callback)
 
+    rally_path = output_dir / "rallies.json"
+    rally_summary = {
+        "status": "unavailable",
+        "rally_count": 0,
+        "stroke_count": 0,
+        "longest_rally_sec": 0,
+        "longest_rally_strokes": 0,
+    }
+    rally_result = None
+    try:
+        from badminton_analysis.analysis.hits import analyze_hits
+
+        rally_result = analyze_hits(system.detections_path, method=options.get("hit_method", "gru"),
+                                    court_corners=system.court_corners, width=system.frame_width, height=system.frame_height)
+        rally_path.write_text(
+            json.dumps(rally_result, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        rallies = rally_result.get("rallies", [])
+        longest = max(rallies, key=lambda item: item.get("duration_sec", 0), default={})
+        rally_summary = {
+            "status": "experimental",
+            "method": rally_result.get("method", "direction-candidates-hand-confirmation"),
+            "hit_detection": rally_result.get("hit_detection", {}),
+            "hand_proximity_method": rally_result.get("hand_proximity_method", "fixed-pixel-fallback"),
+            "rally_boundary_method": rally_result.get("rally_boundary_method", ""),
+            "boundary_events": rally_result.get("boundary_events", []),
+            "speed_unit": rally_result.get("speed_unit", "px/s"),
+            "speed_note": rally_result.get("speed_note", ""),
+            "speed_summary": rally_result.get("speed_summary", {}),
+            "speed_series": rally_result.get("speed_series", []),
+            "rally_count": int(rally_result.get("rally_count", 0)),
+            "candidate_count": int(rally_result.get("candidate_count", 0)),
+            "stroke_count": int(rally_result.get("stroke_count", 0)),
+            "longest_rally_sec": float(longest.get("duration_sec", 0)),
+            "longest_rally_strokes": int(longest.get("stroke_count", 0)),
+            "rallies": [
+                {
+                    "id": int(item.get("id", index + 1)),
+                    "start_sec": float(item.get("start_sec", 0)),
+                    "end_sec": float(item.get("end_sec", 0)),
+                    "duration_sec": float(item.get("duration_sec", 0)),
+                    "stroke_count": int(item.get("stroke_count", 0)),
+                }
+                for index, item in enumerate(rallies)
+            ],
+        }
+    except Exception as exc:
+        rally_summary["message"] = str(exc) or "回合分析暂不可用"
+
+    try:
+        metadata_path = Path(system.metadata_path)
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["player_movement"] = {
+            "method": "direction-segment-endpoints", "unit": "meter",
+            "smooth_window_frames": 5, "deadband_m": .12,
+            "turn_distance_m": .30, "turn_angle_deg": 45,
+            "players": system.player_tracker.get_player_movement_stats(),
+        }
+        metadata["rally_analysis"] = rally_summary
+        metadata["court_prediction"] = {"method": options.get("court_method", "rules")}
+        metadata_path.write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except (OSError, ValueError):
+        pass
+
     visualization_paths = []
     if bool(options.get("visualize_positions", True)):
         if language == "en":
@@ -470,6 +619,8 @@ def run_analysis(
         "video": browser_video,
         "metadata": Path(system.metadata_path),
         "detections": Path(system.detections_path),
+        "rallies": rally_path if rally_path.is_file() else None,
+        "rally_summary": rally_summary,
         "visualizations": visualization_paths,
         "output_dir": output_dir,
     }

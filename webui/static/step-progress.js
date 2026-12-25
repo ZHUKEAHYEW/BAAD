@@ -1,5 +1,5 @@
 (function () {
-  const { $, api, toast } = window.Goodminton;
+  const { $, api, toast, navigate } = window.Goodminton;
   const root = $(".flow-stage");
   const uploadId = root.dataset.uploadId;
   const jobId = root.dataset.jobId;
@@ -23,5 +23,5 @@
 
   if (!jobId || !uploadId) { $("#progressTitle").textContent = "任务信息不完整"; toast("缺少任务编号，请重新开始。", "error"); }
   else { poll(); timer = window.setInterval(poll, 1000); }
-  $("#resultsNext").addEventListener("click", () => window.location.assign("/results?job_id=" + encodeURIComponent(jobId)));
+  $("#resultsNext").addEventListener("click", () => navigate("/results?job_id=" + encodeURIComponent(jobId)));
 })();

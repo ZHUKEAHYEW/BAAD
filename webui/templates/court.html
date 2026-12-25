@@ -1,13 +1,19 @@
 {% extends "base.html" %}
 {% block title %}校准球场{% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='step-court.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset_url('step-court.js') }}" defer></script>{% endblock %}
 {% block content %}
 <section class="flow-stage court-stage" data-upload-id="{{ upload_id }}">
-  <div class="court-heading"><div><span class="flow-kicker">03 / COURT</span><h1>多帧球场预测</h1></div><div class="corner-status" id="cornerStatus"><span></span><b>正在运行投票模型</b></div></div>
-  <div class="flow-canvas-wrap" id="canvasShell"><div class="canvas-empty" id="canvasEmpty"><strong>正在加载球场画面</strong><small>请稍候</small></div><canvas id="courtCanvas" aria-label="球场角点校准画布"></canvas><div class="canvas-badge" id="canvasBadge">AUTO DETECT</div></div>
+  <div class="court-heading"><div><span class="flow-kicker">02 / COURT DETECTION</span><h1>确认球场边界</h1></div><div class="corner-status" id="cornerStatus"><span></span><b>正在融合多帧检测</b></div></div>
+  <div class="court-method-choice court-method-switch">
+    <label for="courtMethod">球场预测方式</label>
+    <select id="courtMethod"><option value="rules">规则预测 · 场线匹配</option><option value="courtkeynet">模型预测 · CourtKeyNet</option></select>
+    <small id="courtMethodHelp" aria-live="polite">切换后自动重新检测球场</small>
+  </div>
+  <label class="hit-model-choice" for="hitMethod"><span>击球检测模型</span><select id="hitMethod"><option value="gru">GRU · 姿态与球轨迹</option><option value="contact-cnn">Contact CNN · 球轨迹</option></select></label>
+  <div class="court-workspace"><div class="flow-canvas-wrap" id="canvasShell"><div class="canvas-empty" id="canvasEmpty"><strong>正在加载球场画面</strong><small>请稍候</small></div><canvas id="courtCanvas" aria-label="球场四角校准画布"></canvas><div class="canvas-badge" id="canvasBadge">AUTO DETECT</div></div><aside class="candidate-panel"><span id="predictionLabel">AI PREDICTION CLASS</span><h2 id="candidateTitle">预测类别 01</h2><p id="candidateMeta">正在读取聚类结果…</p><div class="candidate-buttons" id="candidateButtons" aria-label="选择球场预测类别"></div><small class="candidate-help">点击编号切换球场线预测</small></aside></div>
   <div class="court-toolbar">
-    <div class="vote-summary"><span>CLUSTER VOTING</span><strong id="voteSummary">正在汇总多帧识别结果…</strong></div>
-    <div class="flow-actions inline"><a class="flow-back" href="{{ url_for('materials_page') }}">← 返回</a><span id="runHint">预测完成后可继续</span><button class="flow-primary" id="courtNext" type="button" disabled><span>使用预测结果</span><b>→</b></button></div>
+    <div class="vote-summary"><span id="predictionSummaryLabel">CLUSTER VOTING</span><strong id="voteSummary">正在汇总多帧识别结果…</strong></div>
+    <div class="flow-actions inline"><a class="flow-back" href="{{ url_for('materials_page') }}">← 更换视频</a><button class="court-retry" id="courtRetry" type="button">重新检测</button><span id="runHint">选择最贴合外侧边线的类别</span><button class="flow-primary" id="courtNext" type="button" disabled><span>确认并开始分析</span><b>→</b></button></div>
   </div>
 </section>
 {% endblock %}

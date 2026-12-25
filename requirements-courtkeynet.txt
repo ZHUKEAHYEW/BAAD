@@ -1,0 +1,6 @@
+# Optional court-model inference dependencies; use the same Python as webui.app.
+torch>=2.0
+safetensors>=0.4,<1
+PyYAML>=6
+numpy>=1.23
+opencv-python>=4.6

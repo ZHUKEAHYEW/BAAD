@@ -1,15 +1,21 @@
 {% extends "base.html" %}
-{% block title %}准备素材{% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='step-materials.js') }}" defer></script>{% endblock %}
+{% block title %}素材导入{% endblock %}
+{% block scripts %}<script src="{{ asset_url('step-materials.js') }}" defer></script>{% endblock %}
 {% block content %}
 <section class="flow-stage material-stage">
-  <div class="flow-intro"><span class="flow-kicker">02 / INPUT</span><h1>准备比赛素材</h1><p>上传自己的固定机位视频，或者使用项目内置的演示比赛。</p></div>
+  <div class="flow-intro"><span class="flow-kicker">01 / MATCH INPUT</span><h1>导入比赛视频</h1>
   <div class="material-card">
     <div class="material-options">
-      <label class="flow-dropzone upload-option" id="videoDropzone"><input id="videoInput" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/webm,.mkv"><span class="flow-drop-icon">＋</span><span><strong>上传比赛视频</strong><small id="videoState">MP4、MOV、AVI、MKV 或 WebM · 最大 2 GB</small></span></label>
-      <article class="demo-option"><video src="{{ url_for('demo_video') }}" muted loop autoplay playsinline preload="metadata" aria-label="项目演示比赛视频"></video><div><span><strong>Demo 演示</strong><small>videos/demo.mp4</small></span><button id="demoButton" type="button">使用演示 <b>→</b></button></div></article>
+      <article class="flow-dropzone upload-option material-option" id="videoDropzone" tabindex="0" role="button" aria-pressed="false"><input id="videoInput" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/webm,.mkv"><div class="upload-visual"><video id="uploadPreview" muted loop autoplay playsinline preload="auto" aria-label="已上传的比赛视频预览"></video><span class="flow-drop-icon">＋</span><span class="upload-copy"><strong>上传比赛视频</strong><small>MP4、MOV、AVI、MKV 或 WebM · 最大 2 GB</small></span></div><div class="upload-footer"><span><strong>您上传的比赛</strong><small id="videoState">尚未选择视频</small></span><button id="replaceVideo" type="button">更换文件</button></div></article>
+      <article class="demo-option material-option" id="demoOption" tabindex="0" role="button" aria-pressed="false"><div class="demo-visual"><video id="demoPreview" src="{{ url_for('demo_video') }}" poster="{{ asset_url('demo-poster.jpg') }}" muted loop playsinline preload="auto" aria-label="项目演示比赛视频"></video></div><div class="demo-footer"><span><strong>Demo 演示</strong><small>videos/demo.mp4</small></span></div></article>
     </div>
-    <div class="flow-actions"><a class="flow-back" href="{{ url_for('index') }}">← 返回</a><button class="flow-primary" id="prepareButton" type="button"><span>上传并继续</span><b>→</b></button></div>
+    <div class="court-method-choice">
+      <label for="courtMethod">球场预测方式</label>
+      <select id="courtMethod"><option value="rules">规则预测 · 场线匹配</option><option value="courtkeynet">模型预测 · CourtKeyNet</option></select>
+      <small id="courtMethodHelp">根据场线与球场几何关系预测四角</small>
+    </div>
+    <div class="flow-actions"><a class="flow-back" href="{{ url_for('index') }}">← 返回首页</a><button class="flow-primary" id="prepareButton" type="button"><span>下一步</span><b>→</b></button></div>
+    <div class="material-progress" id="materialProgress" hidden><div class="material-progress-head"><span id="progressPhase">正在上传比赛视频</span><b id="progressPercent">0%</b></div><div class="material-progress-track"><i id="progressBar"></i></div><small id="progressDetail">准备本地素材…</small></div>
   </div>
 </section>
 {% endblock %}
